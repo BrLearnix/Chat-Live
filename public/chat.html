@@ -1,0 +1,738 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Chat Messenger</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/emoji-picker-element@^1.5.0/index.js"></script>
+  <script src="/socket.io/socket.io.js"></script>
+  <style>
+    /* Estilos personalizados */
+    .scrollbar-thin::-webkit-scrollbar {
+      width: 6px;
+    }
+    .scrollbar-thin::-webkit-scrollbar-track {
+      background: #f1f1f1;
+      border-radius: 10px;
+    }
+    .scrollbar-thin::-webkit-scrollbar-thumb {
+      background: #c1c1c1;
+      border-radius: 10px;
+    }
+    .scrollbar-thin::-webkit-scrollbar-thumb:hover {
+      background: #a8a8a8;
+    }
+    
+    /* Animación de notificación */
+    @keyframes ping-once {
+      0% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.5); opacity: 0.5; }
+      100% { transform: scale(1); opacity: 1; }
+    }
+    .ping-once {
+      animation: ping-once 0.5s ease-in-out;
+    }
+    
+    /* Estilos para el selector de emojis */
+    .emoji-picker {
+      position: absolute;
+      bottom: 100%;
+      right: 0;
+      margin-bottom: 10px;
+      z-index: 1000;
+    }
+    
+    /* Ocultar input de archivo */
+    #fileInput {
+      display: none;
+    }
+    
+    /* Estilos para mensajes largos */
+    .message-bubble {
+      word-wrap: break-word;
+      overflow-wrap: break-word;
+      white-space: pre-wrap;
+      max-width: 100%;
+    }
+    
+    /* Efectos hover para mensajes */
+    .message-container:hover .message-actions {
+      opacity: 1;
+    }
+    
+    .message-actions {
+      opacity: 0;
+      transition: opacity 0.2s ease-in-out;
+    }
+  </style>
+</head>
+<body class="bg-gray-50 min-h-screen flex flex-col">
+  <!-- Header -->
+  <header class="bg-white border-b border-gray-200 shadow-sm">
+    <div class="container mx-auto px-4 py-3 flex justify-between items-center">
+      <div class="flex items-center space-x-3">
+        <div class="w-10 h-10 rounded-full bg-gradient-to-r from-blue-500 to-purple-600 flex items-center justify-center text-white font-bold">
+          CM
+        </div>
+        <div>
+          <h1 class="text-xl font-bold text-gray-800">Chat Messenger</h1>
+          <p id="user" class="text-sm text-gray-600"></p>
+        </div>
+      </div>
+      <div class="flex items-center space-x-4">
+        <div id="notificationBadge" class="hidden relative">
+          <div class="w-3 h-3 bg-red-500 rounded-full absolute -top-1 -right-1"></div>
+          <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 text-gray-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 17h5l-5 5v-5zM10.24 8.56a5.97 5.97 0 01-4.66-7.11 1 1 0 00-.68-1.21.979.979 0 00-1.21.68A7.96 7.96 0 004.4 9.78a8.007 8.007 0 005.84 5.84 7.96 7.96 0 008.06-2.81 1.018 1.018 0 00-.53-1.53 5.97 5.97 0 01-7.11-4.66z" />
+          </svg>
+        </div>
+        <button 
+          id="logoutBtn"
+          class="flex items-center gap-2 bg-gray-100 text-gray-700 px-4 py-2 rounded-lg hover:bg-gray-200 transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500"
+        >
+          <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
+            <path fill-rule="evenodd" d="M3 3a1 1 0 00-1 1v12a1 1 0 102 0V4a1 1 0 00-1-1zm10.293 9.293a1 1 0 001.414 1.414l3-3a1 1 0 000-1.414l-3-3a1 1 0 10-1.414 1.414L14.586 9H7a1 1 0 100 2h7.586l-1.293 1.293z" clip-rule="evenodd" />
+          </svg>
+          Salir
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <div class="flex flex-1 container mx-auto px-4 py-6 h-[calc(100vh-80px)]">
+    <!-- Panel de conversaciones -->
+    <div class="w-1/3 bg-white rounded-lg shadow-md mr-4 overflow-hidden flex flex-col">
+      <div class="p-4 border-b border-gray-200">
+        <div class="flex justify-between items-center mb-4">
+          <h2 class="text-lg font-semibold text-gray-800">Conversaciones</h2>
+          <button 
+            id="refreshUsers"
+            class="text-blue-500 hover:text-blue-700 p-1 rounded-full hover:bg-blue-50 transition-colors"
+            title="Actualizar lista"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
+              <path fill-rule="evenodd" d="M4 2a1 1 0 011 1v2.101a7.002 7.002 0 0111.601 2.566 1 1 0 11-1.885.666A5.002 5.002 0 005.999 7H9a1 1 0 010 2H4a1 1 0 01-1-1V3a1 1 0 011-1zm.008 9.057a1 1 0 011.276.61A5.002 5.002 0 0014.001 13H11a1 1 0 110-2h5a1 1 0 011 1v5a1 1 0 11-2 0v-2.101a7.002 7.002 0 01-11.601-2.566 1 1 0 01.61-1.276z" clip-rule="evenodd" />
+            </svg>
+          </button>
+        </div>
+        <div class="relative">
+          <input 
+            type="text" 
+            id="searchUsers"
+            placeholder="Buscar usuarios..."
+            class="w-full px-4 py-2 pl-10 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+          >
+          <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-gray-400 absolute left-3 top-2.5" viewBox="0 0 20 20" fill="currentColor">
+            <path fill-rule="evenodd" d="M8 4a4 4 0 100 8 4 4 0 000-8zM2 8a6 6 0 1110.89 3.476l4.817 4.817a1 1 0 01-1.414 1.414l-4.816-4.816A6 6 0 012 8z" clip-rule="evenodd" />
+          </svg>
+        </div>
+      </div>
+      
+      <div class="flex-1 overflow-y-auto scrollbar-thin">
+        <ul id="userList" class="divide-y divide-gray-100"></ul>
+      </div>
+    </div>
+
+    <!-- Área de chat principal -->
+    <div class="flex-1 flex flex-col bg-white rounded-lg shadow-md overflow-hidden">
+      <!-- Encabezado del chat -->
+      <div id="chatHeader" class="border-b border-gray-200 p-4 flex justify-between items-center bg-gray-50">
+        <div class="flex items-center space-x-3">
+          <div id="currentUserAvatar" class="w-10 h-10 rounded-full bg-gradient-to-r from-blue-400 to-blue-600 flex items-center justify-center text-white font-medium hidden">
+          </div>
+          <div>
+            <h3 id="currentChat" class="font-semibold text-gray-800 text-lg">Selecciona una conversación</h3>
+            <div id="chatStatus" class="text-sm text-gray-500">
+              En línea
+            </div>
+          </div>
+        </div>
+        <div class="flex items-center space-x-2">
+          <button id="callButton" class="p-2 text-gray-600 hover:text-blue-500 hover:bg-blue-50 rounded-full transition-colors hidden">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
+              <path d="M2 3a1 1 0 011-1h2.153a1 1 0 01.986.836l.74 4.435a1 1 0 01-.54 1.06l-1.548.773a11.037 11.037 0 006.105 6.105l.774-1.548a1 1 0 011.059-.54l4.435.74a1 1 0 01.836.986V17a1 1 0 01-1 1h-2C7.82 18 2 12.18 2 5V3z" />
+            </svg>
+          </button>
+          <button id="videoCallButton" class="p-2 text-gray-600 hover:text-blue-500 hover:bg-blue-50 rounded-full transition-colors hidden">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
+              <path d="M2 6a2 2 0 012-2h6a2 2 0 012 2v8a2 2 0 01-2 2H4a2 2 0 01-2-2V6zm12.553 1.106A1 1 0 0014 8v4a1 1 0 00.553.894l2 1A1 1 0 0018 13V7a1 1 0 00-1.447-.894l-2 1z" />
+            </svg>
+          </button>
+        </div>
+      </div>
+      
+      <!-- Área de mensajes -->
+      <div id="messages" class="flex-1 p-4 overflow-y-auto scrollbar-thin bg-gray-50">
+        <div class="flex flex-col items-center justify-center h-full text-gray-500">
+          <svg xmlns="http://www.w3.org/2000/svg" class="h-12 w-12 mb-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
+          </svg>
+          <p class="text-lg">Selecciona una conversación para comenzar a chatear</p>
+        </div>
+      </div>
+      
+      <!-- Input para enviar mensajes -->
+      <div id="messageInputContainer" class="border-t border-gray-200 p-4 hidden">
+        <div class="flex items-end space-x-2">
+          <!-- Botón para adjuntar archivos -->
+          <button id="attachButton" class="p-2 text-gray-500 hover:text-blue-500 hover:bg-blue-50 rounded-full transition-colors">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13" />
+            </svg>
+          </button>
+          
+          <!-- Input de mensaje -->
+          <div class="flex-1 relative">
+            <input 
+              type="text" 
+              id="message" 
+              placeholder="Escribe un mensaje..." 
+              class="w-full px-4 py-3 border border-gray-300 rounded-full focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+            >
+            
+            <!-- Selector de emojis -->
+            <button id="emojiButton" class="absolute right-3 top-2.5 text-gray-400 hover:text-yellow-500 transition-colors">
+              <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14.828 14.828a4 4 0 01-5.656 0M9 10h.01M15 10h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+              </svg>
+            </button>
+            
+            <div id="emojiPickerContainer" class="emoji-picker hidden">
+              <emoji-picker></emoji-picker>
+            </div>
+          </div>
+          
+          <!-- Botón de enviar -->
+          <button 
+            id="sendBtn" 
+            class="bg-blue-500 text-white p-3 rounded-full hover:bg-blue-600 transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
+              <path fill-rule="evenodd" d="M10.293 3.293a1 1 0 011.414 0l6 6a1 1 0 010 1.414l-6 6a1 1 0 01-1.414-1.414L14.586 11H3a1 1 0 110-2h11.586l-4.293-4.293a1 1 0 010-1.414z" clip-rule="evenodd" />
+            </svg>
+          </button>
+        </div>
+        
+        <!-- Vista previa de imagen -->
+        <div id="imagePreview" class="mt-3 hidden">
+          <div class="flex items-center space-x-2 bg-gray-100 p-2 rounded-lg">
+            <img id="previewImage" class="h-16 w-16 object-cover rounded" src="" alt="Vista previa">
+            <div class="flex-1">
+              <p id="previewFileName" class="text-sm font-medium"></p>
+              <p id="previewFileSize" class="text-xs text-gray-500"></p>
+            </div>
+            <button id="removePreview" class="text-red-500 hover:text-red-700">
+              <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
+                <path fill-rule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clip-rule="evenodd" />
+              </svg>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Input oculto para archivos -->
+  <input type="file" id="fileInput" accept="image/*">
+
+  <!-- Modal de confirmación para salir -->
+  <div id="logoutModal" class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center hidden z-50">
+    <div class="bg-white rounded-lg p-6 max-w-sm mx-4">
+      <div class="flex items-center gap-3 mb-4">
+        <div class="w-10 h-10 rounded-full bg-red-100 flex items-center justify-center">
+          <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 text-red-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
+          </svg>
+        </div>
+        <h3 class="text-lg font-semibold text-gray-800">¿Salir del chat?</h3>
+      </div>
+      <p class="text-gray-600 mb-6">¿Estás seguro de que quieres cerrar sesión? Serás redirigido a la página de inicio.</p>
+      <div class="flex gap-3 justify-end">
+        <button 
+          id="cancelLogout"
+          class="px-4 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors"
+        >
+          Cancelar
+        </button>
+        <button 
+          id="confirmLogout"
+          class="px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 transition-colors"
+        >
+          Sí, salir
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal de confirmación para eliminar mensaje -->
+  <div id="deleteMessageModal" class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center hidden z-50">
+    <div class="bg-white rounded-lg p-6 max-w-sm mx-4">
+      <div class="flex items-center gap-3 mb-4">
+        <div class="w-10 h-10 rounded-full bg-red-100 flex items-center justify-center">
+          <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 text-red-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+          </svg>
+        </div>
+        <h3 class="text-lg font-semibold text-gray-800">¿Eliminar mensaje?</h3>
+      </div>
+      <p class="text-gray-600 mb-6">¿Estás seguro de que quieres eliminar este mensaje? Esta acción no se puede deshacer.</p>
+      <div class="flex gap-3 justify-end">
+        <button 
+          id="cancelDelete"
+          class="px-4 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors"
+        >
+          Cancelar
+        </button>
+        <button 
+          id="confirmDelete"
+          class="px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 transition-colors"
+        >
+          Sí, eliminar
+        </button>
+      </div>
+    </div>
+  </div>
+
+
+ 
+<script>
+    const username = localStorage.getItem("username");
+    if (!username) {
+      window.location.href = "/";
+    }
+
+    document.getElementById("user").textContent = username;
+
+    const socket = io();
+    socket.emit("join", username);
+
+    let currentReceiver = null;
+    let unreadMessages = {};
+    let selectedFile = null;
+    let messageToDelete = null;
+
+    // Función para cerrar sesión
+    function logout() {
+      localStorage.removeItem("username");
+      socket.emit("userLogout", username);
+      window.location.href = "/";
+    }
+
+    // Configurar el botón de logout
+    document.getElementById("logoutBtn").onclick = () => {
+      document.getElementById("logoutModal").classList.remove("hidden");
+    };
+
+    // Configurar modal de confirmación
+    document.getElementById("cancelLogout").onclick = () => {
+      document.getElementById("logoutModal").classList.add("hidden");
+    };
+
+    document.getElementById("confirmLogout").onclick = logout;
+
+    // Cerrar modal con Escape key
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        document.getElementById("logoutModal").classList.add("hidden");
+        document.getElementById("deleteMessageModal").classList.add("hidden");
+      }
+    });
+
+    // Cargar lista de usuarios
+    async function loadUsers() {
+      try {
+        console.log("🔄 Cargando lista de usuarios...");
+        const res = await fetch("/users/" + username);
+        const users = await res.json();
+        const list = document.getElementById("userList");
+        list.innerHTML = "";
+        
+        if (users.length === 0) {
+          const li = document.createElement("li");
+          li.className = "p-4 text-center text-gray-500";
+          li.textContent = "No hay usuarios disponibles";
+          list.appendChild(li);
+          return;
+        }
+        
+        users.forEach(u => {
+          const li = document.createElement("li");
+          li.className = "p-3 hover:bg-gray-50 cursor-pointer transition-colors";
+          
+          li.innerHTML = `
+            <div class="flex items-center space-x-3">
+              <div class="w-10 h-10 rounded-full bg-gradient-to-r from-blue-400 to-blue-600 flex items-center justify-center text-white font-medium">
+                ${u.username.charAt(0).toUpperCase()}
+              </div>
+              <div class="flex-1 min-w-0">
+                <p class="text-sm font-medium text-gray-900 truncate">${u.username}</p>
+                <p class="text-sm text-gray-500 truncate">En línea</p>
+              </div>
+              ${unreadMessages[u.username] ? `
+                <span class="bg-red-500 text-white text-xs font-medium px-2 py-1 rounded-full ping-once">
+                  ${unreadMessages[u.username]}
+                </span>
+              ` : ''}
+            </div>
+          `;
+          
+          li.onclick = () => openChat(u.username);
+          list.appendChild(li);
+        });
+        
+        console.log("✅ Lista de usuarios cargada");
+        updateNotificationBadge();
+      } catch (error) {
+        console.error("❌ Error cargando usuarios:", error);
+      }
+    }
+
+    // Actualizar badge de notificaciones
+    function updateNotificationBadge() {
+      const totalUnread = Object.values(unreadMessages).reduce((sum, count) => sum + count, 0);
+      const badge = document.getElementById("notificationBadge");
+      
+      if (totalUnread > 0) {
+        badge.classList.remove("hidden");
+        badge.querySelector('.bg-red-500').textContent = totalUnread > 9 ? '9+' : totalUnread;
+      } else {
+        badge.classList.add("hidden");
+      }
+    }
+
+    // Botón para actualizar lista de usuarios
+    document.getElementById("refreshUsers").onclick = loadUsers;
+
+    // Buscar usuarios
+    document.getElementById("searchUsers").addEventListener("input", (e) => {
+      const searchTerm = e.target.value.toLowerCase();
+      const userItems = document.querySelectorAll("#userList li");
+      
+      userItems.forEach(item => {
+        const userName = item.querySelector("p").textContent.toLowerCase();
+        if (userName.includes(searchTerm)) {
+          item.style.display = "flex";
+        } else {
+          item.style.display = "none";
+        }
+      });
+    });
+
+    // Abrir chat con un usuario
+    async function openChat(receiver) {
+      try {
+        console.log(`💬 Abriendo chat con: ${receiver}`);
+        currentReceiver = receiver;
+        
+        // Actualizar interfaz
+        document.getElementById("currentChat").textContent = receiver;
+        document.getElementById("currentUserAvatar").textContent = receiver.charAt(0).toUpperCase();
+        document.getElementById("currentUserAvatar").classList.remove("hidden");
+        document.getElementById("callButton").classList.remove("hidden");
+        document.getElementById("videoCallButton").classList.remove("hidden");
+        document.getElementById("messageInputContainer").classList.remove("hidden");
+        document.getElementById("chatStatus").textContent = "En línea";
+        document.getElementById("chatStatus").className = "text-sm text-green-500";
+        
+        // Limpiar mensajes no leídos
+        if (unreadMessages[receiver]) {
+          delete unreadMessages[receiver];
+          updateNotificationBadge();
+          loadUsers(); // Actualizar lista para quitar el badge
+        }
+        
+        // Resaltar usuario seleccionado
+        const userItems = document.querySelectorAll("#userList li");
+        userItems.forEach(item => {
+          const userName = item.querySelector("p").textContent;
+          if (userName === receiver) {
+            item.className = "p-3 bg-blue-50 cursor-pointer transition-colors";
+          } else {
+            item.className = "p-3 hover:bg-gray-50 cursor-pointer transition-colors";
+          }
+        });
+
+        // Cargar mensajes
+        const res = await fetch(`/messages/${username}/${receiver}`);
+        if (!res.ok) {
+          throw new Error('Error cargando mensajes');
+        }
+        
+        const msgs = await res.json();
+        const msgList = document.getElementById("messages");
+        msgList.innerHTML = "";
+
+        console.log(`📨 Cargados ${msgs.length} mensajes`);
+
+        if (msgs.length === 0) {
+          const emptyMsg = document.createElement("div");
+          emptyMsg.className = "flex flex-col items-center justify-center h-full text-gray-500";
+          emptyMsg.innerHTML = `
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-12 w-12 mb-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
+            </svg>
+            <p class="text-lg">Envía el primer mensaje para comenzar la conversación</p>
+          `;
+          msgList.appendChild(emptyMsg);
+          return;
+        }
+
+        msgs.forEach(m => {
+          console.log(`📝 Mostrando mensaje ID: ${m._id}`);
+          displayMessage(m._id, m.sender, m.text, m.isImage || false);
+        });
+        
+        // Desplazar hacia el último mensaje
+        msgList.scrollTop = msgList.scrollHeight;
+        
+      } catch (error) {
+        console.error("❌ Error abriendo chat:", error);
+        alert("Error al cargar la conversación");
+      }
+    }
+
+    // Mostrar mensaje en el chat
+    function displayMessage(messageId, sender, text, isImage = false) {
+      const msgList = document.getElementById("messages");
+      
+      // Eliminar mensaje de "no hay mensajes" si existe
+      if (msgList.firstChild && msgList.firstChild.className.includes("flex-col")) {
+        msgList.innerHTML = "";
+      }
+      
+      const messageContainer = document.createElement("div");
+      messageContainer.className = "message-container flex mb-4 " + 
+        (sender === username ? "justify-end" : "justify-start");
+      
+      const messageDiv = document.createElement("div");
+      messageDiv.className = "relative max-w-xs lg:max-w-md " +
+        (sender === username ? "flex flex-col items-end" : "flex flex-col items-start");
+      
+      const bubble = document.createElement("div");
+      bubble.className = sender === username 
+        ? "bg-blue-500 text-white rounded-2xl py-2 px-4 message-bubble" 
+        : "bg-white border border-gray-200 text-gray-800 rounded-2xl py-2 px-4 message-bubble";
+      
+      if (isImage) {
+        const img = document.createElement("img");
+        img.src = text;
+        img.alt = "Imagen enviada";
+        img.className = "max-w-full h-auto rounded-lg";
+        bubble.appendChild(img);
+      } else {
+        bubble.textContent = text;
+      }
+      
+      // Agregar acciones para mensajes propios
+      if (sender === username) {
+        const actionsDiv = document.createElement("div");
+        actionsDiv.className = "message-actions flex space-x-1 mt-1";
+        
+        const deleteBtn = document.createElement("button");
+        deleteBtn.className = "text-gray-400 hover:text-red-500 text-xs p-1 rounded transition-colors";
+        deleteBtn.innerHTML = `
+          <svg xmlns="http://www.w3.org/2000/svg" class="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+          </svg>
+        `;
+        deleteBtn.onclick = () => confirmDeleteMessage(messageId);
+        
+        actionsDiv.appendChild(deleteBtn);
+        messageDiv.appendChild(actionsDiv);
+      }
+      
+      messageDiv.appendChild(bubble);
+      messageContainer.appendChild(messageDiv);
+      messageContainer.dataset.messageId = messageId;
+      msgList.appendChild(messageContainer);
+      
+      // Desplazar hacia el último mensaje
+      msgList.scrollTop = msgList.scrollHeight;
+    }
+
+    // Confirmar eliminación de mensaje
+    function confirmDeleteMessage(messageId) {
+      console.log(`🗑️ Confirmando eliminación de mensaje: ${messageId}`);
+      messageToDelete = messageId;
+      document.getElementById("deleteMessageModal").classList.remove("hidden");
+    }
+
+    // Configurar modal de eliminación
+    document.getElementById("cancelDelete").onclick = () => {
+      document.getElementById("deleteMessageModal").classList.add("hidden");
+      messageToDelete = null;
+    };
+
+    document.getElementById("confirmDelete").onclick = () => {
+      if (messageToDelete && currentReceiver) {
+        console.log(`🗑️ Eliminando mensaje: ${messageToDelete}`);
+        socket.emit("deleteMessage", {
+          messageId: messageToDelete,
+          sender: username,
+          receiver: currentReceiver
+        });
+        document.getElementById("deleteMessageModal").classList.add("hidden");
+        messageToDelete = null;
+      } else {
+        console.error("❌ No hay mensaje para eliminar o receptor no definido");
+      }
+    };
+
+    // Enviar mensaje
+    document.getElementById("sendBtn").onclick = () => {
+      sendMessage();
+    };
+
+    // Enviar mensaje con Enter
+    document.getElementById("message").addEventListener("keypress", (e) => {
+      if (e.key === "Enter") {
+        sendMessage();
+      }
+    });
+
+    function sendMessage() {
+      if (!currentReceiver) {
+        alert("Primero selecciona un usuario para chatear");
+        return;
+      }
+      
+      const text = document.getElementById("message").value.trim();
+      
+      if (!text && !selectedFile) return;
+      
+      if (selectedFile) {
+        // Enviar imagen
+        const reader = new FileReader();
+        reader.onload = function(e) {
+          socket.emit("privateMessage", { 
+            sender: username, 
+            receiver: currentReceiver, 
+            text: e.target.result,
+            isImage: true
+          });
+          
+          // Limpiar vista previa
+          document.getElementById("imagePreview").classList.add("hidden");
+          selectedFile = null;
+        };
+        reader.readAsDataURL(selectedFile);
+      } else {
+        // Enviar mensaje de texto
+        socket.emit("privateMessage", { 
+          sender: username, 
+          receiver: currentReceiver, 
+          text: text 
+        });
+      }
+      
+      document.getElementById("message").value = "";
+    }
+
+    // Selector de emojis
+    const emojiButton = document.getElementById("emojiButton");
+    const emojiPickerContainer = document.getElementById("emojiPickerContainer");
+    const emojiPicker = emojiPickerContainer.querySelector('emoji-picker');
+    const messageInput = document.getElementById("message");
+
+    emojiButton.addEventListener('click', () => {
+      emojiPickerContainer.classList.toggle('hidden');
+    });
+
+    emojiPicker.addEventListener('emoji-click', event => {
+      messageInput.value += event.detail.unicode;
+      messageInput.focus();
+    });
+
+    // Cerrar selector de emojis al hacer clic fuera
+    document.addEventListener('click', (e) => {
+      if (!emojiButton.contains(e.target) && !emojiPickerContainer.contains(e.target)) {
+        emojiPickerContainer.classList.add('hidden');
+      }
+    });
+
+    // Adjuntar archivos
+    document.getElementById("attachButton").addEventListener("click", () => {
+      document.getElementById("fileInput").click();
+    });
+
+    document.getElementById("fileInput").addEventListener("change", (e) => {
+      const file = e.target.files[0];
+      if (file && file.type.startsWith('image/')) {
+        selectedFile = file;
+        
+        // Mostrar vista previa
+        const reader = new FileReader();
+        reader.onload = function(e) {
+          document.getElementById("previewImage").src = e.target.result;
+          document.getElementById("previewFileName").textContent = file.name;
+          document.getElementById("previewFileSize").textContent = formatFileSize(file.size);
+          document.getElementById("imagePreview").classList.remove("hidden");
+        };
+        reader.readAsDataURL(file);
+      }
+    });
+
+    // Eliminar vista previa
+    document.getElementById("removePreview").addEventListener("click", () => {
+      document.getElementById("imagePreview").classList.add("hidden");
+      document.getElementById("fileInput").value = "";
+      selectedFile = null;
+    });
+
+    // Formatear tamaño de archivo
+    function formatFileSize(bytes) {
+      if (bytes === 0) return '0 Bytes';
+      const k = 1024;
+      const sizes = ['Bytes', 'KB', 'MB', 'GB'];
+      const i = Math.floor(Math.log(bytes) / Math.log(k));
+      return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+    }
+
+    // Recibir mensajes
+    socket.on("privateMessage", ({ _id, sender, text, isImage = false }) => {
+      console.log(`📨 Mensaje recibido de ${sender} con ID: ${_id}`);
+      
+      if (sender === currentReceiver) {
+        // Mostrar mensaje en el chat actual
+        displayMessage(_id, sender, text, isImage);
+      } else {
+        // Añadir a mensajes no leídos
+        if (!unreadMessages[sender]) {
+          unreadMessages[sender] = 0;
+        }
+        unreadMessages[sender]++;
+        updateNotificationBadge();
+        loadUsers(); // Actualizar lista para mostrar badges
+      }
+    });
+
+    // Manejar eliminación de mensajes
+    socket.on("messageDeleted", ({ messageId }) => {
+      console.log(`🗑️ Mensaje eliminado recibido: ${messageId}`);
+      const messageElement = document.querySelector(`[data-message-id="${messageId}"]`);
+      if (messageElement) {
+        console.log("✅ Eliminando mensaje del DOM");
+        messageElement.remove();
+      } else {
+        console.log("❌ Mensaje no encontrado en el DOM");
+      }
+    });
+
+    socket.on("deleteMessageError", ({ messageId, error }) => {
+      console.error(`❌ Error eliminando mensaje ${messageId}:`, error);
+      alert(`Error al eliminar mensaje: ${error}`);
+    });
+
+    socket.on("messageError", ({ error }) => {
+      console.error("❌ Error de mensaje:", error);
+      alert(`Error: ${error}`);
+    });
+
+    // Cargar usuarios al iniciar
+    loadUsers();
+  </script>
+
+
+</body>
+</html>
